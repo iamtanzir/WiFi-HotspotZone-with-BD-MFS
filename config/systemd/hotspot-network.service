@@ -1,0 +1,16 @@
+[Unit]
+Description=HotspotZone LAN address on the Wi-Fi interface
+After=sys-subsystem-net-devices-@LAN_IFACE@.device
+Wants=sys-subsystem-net-devices-@LAN_IFACE@.device
+Before=hostapd.service dnsmasq.service hotspot-firewall.service hotspot-api.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+EnvironmentFile=/etc/hotspot/hotspot.env
+ExecStart=/sbin/ip link set dev ${LAN_IFACE} up
+ExecStart=/sbin/ip addr replace ${PORTAL_IP}/24 dev ${LAN_IFACE}
+ExecStop=/sbin/ip addr flush dev ${LAN_IFACE}
+
+[Install]
+WantedBy=multi-user.target

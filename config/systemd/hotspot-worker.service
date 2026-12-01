@@ -1,0 +1,9 @@
+[Unit]
+Description=HotspotZone periodic worker (expiry, payment checks, firewall sync)
+After=postgresql.service hotspot-firewall.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/hotspot
+EnvironmentFile=/etc/hotspot/hotspot.env
+ExecStart=/opt/hotspot/venv/bin/python -m app.worker tick

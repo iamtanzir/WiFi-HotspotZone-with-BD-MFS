@@ -1,0 +1,17 @@
+[Unit]
+Description=HotspotZone firewall and captive-portal rules
+After=network-online.target postgresql.service hotspot-network.service
+Wants=network-online.target
+Requires=hotspot-network.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/opt/hotspot
+EnvironmentFile=/etc/hotspot/hotspot.env
+ExecStart=/opt/hotspot/scripts/firewall.sh
+# Rebuilding the rules erases per-device grants: re-grant every bound device afterwards.
+ExecStartPost=-/opt/hotspot/venv/bin/python -m app.worker boot
+
+[Install]
+WantedBy=multi-user.target

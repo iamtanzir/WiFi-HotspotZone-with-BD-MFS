@@ -1,0 +1,1 @@
+"""HotspotZone captive-portal application."""

@@ -1,0 +1,6 @@
+fastapi==0.115.6
+uvicorn==0.32.1
+pydantic==2.10.3
+psycopg2-binary==2.9.10
+bcrypt==4.2.1
+requests==2.32.3
