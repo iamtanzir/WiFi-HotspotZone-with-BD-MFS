@@ -118,7 +118,7 @@ TEST_DATABASE_URL=postgresql://user:pass@127.0.0.1:5432/scratch pytest   # full 
 
 Use a throwaway database for `TEST_DATABASE_URL`: the tests truncate its tables.
 
-Verified in this repository: 51 automated tests (validators, bKash client with fake HTTP,
+Verified in this repository: 52 automated tests (validators, bKash client with fake HTTP,
 the grant/revoke/firewall scripts with fake iptables, and the full API against PostgreSQL).
 The firewall scripts were also run against real iptables and ipset inside a network namespace
 (captive redirect, default deny, walled garden, grant, revoke, and Pi lockdown).

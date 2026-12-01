@@ -1,0 +1,9 @@
+# Secrets: never commit real credentials
+hotspot.env
+.env
+# Python / tooling
+__pycache__/
+*.pyc
+.pytest_cache/
+venv/
+.venv/

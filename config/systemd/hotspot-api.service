@@ -1,0 +1,20 @@
+[Unit]
+Description=HotspotZone captive-portal API
+After=postgresql.service hotspot-network.service hotspot-firewall.service
+Requires=hotspot-network.service
+Wants=postgresql.service
+
+[Service]
+Type=simple
+User=hotspot
+Group=hotspot
+WorkingDirectory=/opt/hotspot
+EnvironmentFile=/etc/hotspot/hotspot.env
+ExecStart=/opt/hotspot/venv/bin/uvicorn app.main:app --host ${PORTAL_IP} --port ${PORTAL_PORT} --no-server-header
+Restart=always
+RestartSec=3
+PrivateTmp=yes
+# NoNewPrivileges is deliberately NOT set: the service needs sudo for the two helper scripts.
+
+[Install]
+WantedBy=multi-user.target

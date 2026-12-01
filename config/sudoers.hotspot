@@ -1,0 +1,2 @@
+# Only the hotspot API service user may run the two firewall helpers, and only as root.
+hotspot ALL=(root) NOPASSWD: /opt/hotspot/scripts/grant-mac.sh *, /opt/hotspot/scripts/revoke-mac.sh *

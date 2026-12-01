@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>HotspotZone</title>
+<style>
+  :root { color-scheme: light dark; --accent: #0b6e4f; }
+  body { font-family: system-ui, sans-serif; margin: 0 auto; padding: 16px; max-width: 460px; }
+  h1 { font-size: 1.4rem; margin: 8px 0 16px; }
+  .card { border: 1px solid #8884; border-radius: 12px; padding: 16px; margin-bottom: 14px; }
+  label { display: block; margin-top: 8px; }
+  input { width: 100%; box-sizing: border-box; padding: 12px; font-size: 1rem; margin-top: 4px;
+          border-radius: 8px; border: 1px solid #8886; }
+  button { width: 100%; padding: 12px; font-size: 1rem; border: 0; border-radius: 8px;
+           background: var(--accent); color: #fff; margin-top: 8px; cursor: pointer; }
+  button.secondary { background: transparent; color: inherit; border: 1px solid #8886; }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+  .pkg { display: flex; justify-content: space-between; align-items: center; gap: 8px;
+         padding: 10px 0; border-bottom: 1px solid #8883; }
+  .pkg button { width: auto; margin: 0; padding: 8px 12px; }
+  .msg { min-height: 1.2em; font-size: .95rem; margin-top: 8px; }
+  .ok { color: #2e7d32; } .err { color: #c62828; }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+<h1>HotspotZone</h1>
+
+<section id="auth" class="card hidden">
+  <p>Enter your mobile number and a password of at least 8 characters.
+     New here? Tap <b>Create account</b>.</p>
+  <label>Mobile number<input id="phone" inputmode="tel" autocomplete="username" placeholder="017XXXXXXXX"></label>
+  <label>Password<input id="password" type="password" autocomplete="current-password"></label>
+  <button id="btn-login">Log in</button>
+  <button id="btn-register" class="secondary">Create account</button>
+  <div id="auth-msg" class="msg"></div>
+</section>
+
+<section id="app" class="hidden">
+  <div class="card">
+    <div id="who"></div>
+    <div id="status" class="msg"></div>
+    <button id="btn-connect">Connect this device</button>
+    <button id="btn-disconnect" class="secondary">Disconnect this device</button>
+  </div>
+  <div class="card">
+    <b>Buy a package</b>
+    <div id="packages"></div>
+    <div id="pay-msg" class="msg"></div>
+  </div>
+  <button id="btn-logout" class="secondary">Log out</button>
+</section>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const KEY = "hotspotzone_token";
+let token = localStorage.getItem(KEY) || "";
+
+function show(section) {
+  $("auth").classList.toggle("hidden", section !== "auth");
+  $("app").classList.toggle("hidden", section !== "app");
+}
+
+function say(id, text, cls) {
+  const el = $(id);
+  el.textContent = text;
+  el.className = "msg " + (cls || "");
+}
+
+async function api(path, options = {}) {
+  const headers = { "Content-Type": "application/json" };
+  if (token) headers["Authorization"] = "Bearer " + token;
+  const res = await fetch(path, { ...options, headers });
+  let data = null;
+  try { data = await res.json(); } catch (_) { /* 204 No Content or non-JSON */ }
+  if (!res.ok) {
+    const err = new Error((data && data.detail) || ("Request failed (" + res.status + ")"));
+    err.status = res.status;
+    throw err;
+  }
+  return data;
+}
+
+function logout() {
+  localStorage.removeItem(KEY);
+  token = "";
+  show("auth");
+  say("auth-msg", "");
+}
+
+async function signIn(path) {
+  say("auth-msg", "Please wait...");
+  try {
+    const data = await api(path, { method: "POST",
+      body: JSON.stringify({ phone: $("phone").value, password: $("password").value }) });
+    token = data.token;
+    localStorage.setItem(KEY, token);
+    say("auth-msg", "");
+    await loadDashboard();
+  } catch (e) {
+    say("auth-msg", e.message, "err");
+  }
+}
+
+async function loadDashboard() {
+  try {
+    const me = await api("/api/me");
+    const a = me.access;
+    $("who").textContent = "Signed in as " + me.phone;
+    if (a.active) {
+      const until = new Date(a.expires_at).toLocaleString();
+      const device = a.device_connected ? " - this device is connected" : " - this device is not connected yet";
+      say("status", "Package active until " + until + device, "ok");
+    } else {
+      say("status", "No active package. Buy one below.");
+    }
+    show("app");
+    await loadPackages();
+  } catch (e) {
+    if (e.status === 401) { logout(); return; }
+    say("auth-msg", e.message, "err");
+    show("auth");
+  }
+}
+
+async function loadPackages() {
+  const data = await api("/api/packages");
+  const methods = data.payment_methods || [];
+  const box = $("packages");
+  box.textContent = "";
+  data.packages.forEach((p) => {
+    const row = document.createElement("div");
+    row.className = "pkg";
+    const label = document.createElement("span");
+    label.textContent = p.name + " - \u09F3" + p.price_bdt;
+    const btn = document.createElement("button");
+    btn.textContent = methods.includes("bkash") ? "Pay with bKash" : "Unavailable";
+    btn.disabled = !methods.includes("bkash");
+    btn.onclick = () => buy(p.id);
+    row.append(label, btn);
+    box.appendChild(row);
+  });
+}
+
+async function buy(packageId) {
+  say("pay-msg", "Opening bKash...");
+  try {
+    const data = await api("/api/orders", { method: "POST",
+      body: JSON.stringify({ package_id: packageId, method: "bkash" }) });
+    window.location.href = data.redirect_url;
+  } catch (e) {
+    say("pay-msg", e.message, "err");
+  }
+}
+
+$("btn-login").onclick = () => signIn("/api/auth/login");
+$("btn-register").onclick = () => signIn("/api/auth/register");
+$("btn-connect").onclick = async () => {
+  try { await api("/api/connect", { method: "POST" }); await loadDashboard(); }
+  catch (e) { say("status", e.message, "err"); }
+};
+$("btn-disconnect").onclick = async () => {
+  try { await api("/api/disconnect", { method: "POST" }); await loadDashboard(); }
+  catch (e) { say("status", e.message, "err"); }
+};
+$("btn-logout").onclick = async () => {
+  try { await api("/api/auth/logout", { method: "POST" }); } catch (_) { /* session may be gone */ }
+  logout();
+};
+
+if (token) { loadDashboard(); } else { show("auth"); }
+</script>
+</body>
+</html>
