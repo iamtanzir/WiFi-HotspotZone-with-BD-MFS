@@ -14,13 +14,17 @@ from decimal import Decimal
 from typing import Any
 
 from . import security
-from .db import transaction
+from .db import advisory_lock, transaction
 from .firewall import Firewall
 from .payments.base import Gateway, GatewayError, PaymentResult
 
 log = logging.getLogger("hotspot.services")
 
-FAILED_STATES = {"failed", "cancelled", "canceled", "declined", "expired"}
+FAILED_STATES = {"failed", "failure", "cancel", "cancelled", "canceled", "declined", "expired",
+                 "rejected", "timeout", "timed_out"}
+# A real bcrypt hash checked when the phone number is unknown, so login spends the same time
+# whether or not an account exists (no user enumeration through response timing).
+_DUMMY_HASH = security.hash_password(secrets.token_hex(16))
 
 
 class AppError(Exception):
@@ -52,7 +56,10 @@ def authenticate(phone: str, password: str) -> int:
     with transaction() as cur:
         cur.execute("SELECT id, password_hash FROM users WHERE phone = %s", (phone,))
         row = cur.fetchone()
-    if row is None or not security.verify_password(password, row["password_hash"]):
+    if row is None:
+        security.verify_password(password, _DUMMY_HASH)  # keep the response time independent
+        raise AppError(401, "Wrong phone number or password")
+    if not security.verify_password(password, row["password_hash"]):
         raise AppError(401, "Wrong phone number or password")
     return int(row["id"])
 
@@ -86,7 +93,10 @@ def delete_session(token: str) -> None:
 def get_phone(user_id: int) -> str:
     with transaction() as cur:
         cur.execute("SELECT phone FROM users WHERE id = %s", (user_id,))
-        return str(cur.fetchone()["phone"])
+        row = cur.fetchone()
+    if row is None:
+        raise AppError(404, "Account not found")
+    return str(row["phone"])
 
 
 # ---------------------------------------------------------------- packages ----
@@ -134,8 +144,20 @@ def _enqueue(cur: Any, mac: str) -> None:
     )
 
 
+def _lock_device(cur: Any, mac: str) -> None:
+    """Serialise access-row changes for one MAC *before* any access row is locked.
+
+    Connect, disconnect and payment finalisation all touch at most two access rows: the caller's
+    and the account currently holding the MAC. Taking this lock first gives every path the same
+    lock order, so two of them cannot wait on each other's rows.
+    """
+    cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (mac,))
+
+
 def _move_device(cur: Any, user_id: int, new_mac: str | None) -> None:
     """Bind new_mac to the account (None unbinds). Must run inside the caller's transaction."""
+    if new_mac is not None:
+        _lock_device(cur, new_mac)
     cur.execute("SELECT device_mac FROM access WHERE user_id = %s FOR UPDATE", (user_id,))
     row = cur.fetchone()
     old_mac = row["device_mac"] if row else None
@@ -198,7 +220,7 @@ def attach_gateway_ref(order_id: int, payment_id: str) -> None:
 
 
 def set_order_status(order_id: int, status: str) -> None:
-    """Move a still-pending order to a final failure state. Paid orders are never touched."""
+    """Move a still-pending order to a final state. Paid orders are never touched."""
     with transaction() as cur:
         cur.execute("UPDATE orders SET status = %s WHERE id = %s AND status = 'pending'", (status, order_id))
 
@@ -229,6 +251,10 @@ def finalize_payment(order_id: int, trx_id: str | None) -> str:
             return str(order["status"])
         cur.execute("SELECT duration_minutes FROM packages WHERE id = %s", (order["package_id"],))
         minutes = int(cur.fetchone()["duration_minutes"])
+        # Same device lock order as connect/disconnect, and taken before the access upsert below
+        # locks a row. Without this, a finalise and a connect for that MAC can deadlock.
+        if order["device_mac"] is not None:
+            _lock_device(cur, order["device_mac"])
         cur.execute(
             "UPDATE orders SET status = 'paid', paid_at = now(), gateway_trx_id = %s WHERE id = %s",
             (trx_id, order_id),
@@ -249,12 +275,14 @@ def _apply_result(order: dict[str, Any], result: PaymentResult) -> str:
     status = result.status.strip().lower()
     if status == "completed":
         if result.invoice != order["merchant_invoice_no"] or result.amount != Decimal(order["amount_bdt"]):
+            # The provider says money moved, so never throw the order away: park it for a human.
+            # A mismatch is a bug in our request or a tampered payment, not a failed payment.
             log.error(
-                "payment mismatch on order %s: gateway invoice=%s amount=%s",
-                order["id"], result.invoice, result.amount,
+                "payment mismatch on order %s: gateway payment=%s trx=%s invoice=%s amount=%s",
+                order["id"], result.payment_id, result.trx_id, result.invoice, result.amount,
             )
-            set_order_status(order["id"], "failed")
-            return "failed"
+            set_order_status(order["id"], "needs_review")
+            return "needs_review"
         return finalize_payment(order["id"], result.trx_id)
     if status in FAILED_STATES:
         set_order_status(order["id"], "failed")
@@ -262,8 +290,26 @@ def _apply_result(order: dict[str, Any], result: PaymentResult) -> str:
     return "pending"  # still in progress at the gateway; the worker checks again later
 
 
+def _confirm(gateway: Gateway, payment_id: str, *, capture: bool) -> PaymentResult:
+    """Ask the provider for the truth. bKash needs execute to take the money, query only reports.
+
+    Raises GatewayError when neither call gives a usable answer; the caller then keeps the order
+    pending instead of guessing.
+    """
+    if capture:
+        try:
+            return gateway.execute(payment_id)
+        except GatewayError as exc:
+            log.warning("execute inconclusive for %s: %s", payment_id, exc)
+    return gateway.query(payment_id)
+
+
 def handle_gateway_callback(gateway: Gateway, payment_id: str, status: str) -> str:
-    """Browser return from the gateway. The query string is only a hint: the gateway is asked directly."""
+    """Browser return from the gateway.
+
+    The query string is only a hint, including its absence: the order changes only after the
+    provider itself confirms the payment. A missing or unfamiliar status must never fail an order.
+    """
     with transaction() as cur:
         cur.execute(
             "SELECT id, status, merchant_invoice_no, amount_bdt FROM orders "
@@ -275,20 +321,12 @@ def handle_gateway_callback(gateway: Gateway, payment_id: str, status: str) -> s
         return "unknown"
     if order["status"] != "pending":
         return str(order["status"])
-    hint = status.strip().lower()
-    if hint != "success":
-        final = "cancelled" if hint == "cancel" else "failed"
-        set_order_status(order["id"], final)
-        return final
+    capture = status.strip().lower() == "success"  # only a success return needs a capture
     try:
-        result = gateway.execute(payment_id)
+        result = _confirm(gateway, payment_id, capture=capture)
     except GatewayError as exc:
-        log.warning("execute inconclusive for %s: %s", payment_id, exc)
-        try:
-            result = gateway.query(payment_id)
-        except GatewayError as exc2:
-            log.warning("query failed for %s: %s", payment_id, exc2)
-            return "pending"
+        log.warning("provider could not confirm %s: %s", payment_id, exc)
+        return "pending"  # unknown is not failed: leave it to the worker and the provider
     return _apply_result(order, result)
 
 
@@ -296,8 +334,9 @@ def reconcile_pending(gateways: dict[str, Gateway]) -> int:
     """Re-check pending orders (covers closed browsers).
 
     The gateway, not the clock, decides whether money was taken: only orders the provider never
-    saw (no gateway reference) are expired on age alone. An order the provider still reports as
-    pending is dropped after 24 hours so it cannot be queried forever.
+    saw (no gateway reference) are expired on age alone. A capture is attempted first, because a
+    customer can pay and close the browser before the success callback runs; an order the provider
+    still reports as pending is dropped after 24 hours so it cannot be queried forever.
     """
     with transaction() as cur:
         cur.execute(
@@ -317,9 +356,9 @@ def reconcile_pending(gateways: dict[str, Gateway]) -> int:
         if gateway is None:
             continue
         try:
-            result = gateway.query(row["gateway_payment_id"])
+            result = _confirm(gateway, row["gateway_payment_id"], capture=True)
         except GatewayError as exc:
-            log.warning("reconcile query failed for order %s: %s", row["id"], exc)
+            log.warning("reconcile could not confirm order %s: %s", row["id"], exc)
             continue
         outcome = _apply_result(row, result)
         if outcome == "pending" and row["stale"]:
@@ -332,18 +371,23 @@ def reconcile_pending(gateways: dict[str, Gateway]) -> int:
 # ------------------------------------------------------- firewall sync / expiry ----
 
 def _sync_mac(firewall: Firewall, mac: str) -> None:
-    """Make the firewall match the database for one MAC. The advisory lock serialises API and worker."""
-    with transaction() as cur:
-        cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (mac,))
-        cur.execute(
-            "SELECT EXISTS (SELECT 1 FROM access WHERE device_mac = %s AND expires_at > now()) AS active",
-            (mac,),
-        )
-        active = bool(cur.fetchone()["active"])
-    if active:
-        firewall.grant(mac)
-    else:
-        firewall.revoke(mac)
+    """Make the firewall match the database for one MAC.
+
+    The session-level lock is held while the script runs. A transaction-level lock would already
+    be released by the time grant/revoke executes, allowing a stale grant to win a race with an
+    expiry.
+    """
+    with advisory_lock(mac):
+        with transaction() as cur:
+            cur.execute(
+                "SELECT EXISTS (SELECT 1 FROM access WHERE device_mac = %s AND expires_at > now()) AS active",
+                (mac,),
+            )
+            active = bool(cur.fetchone()["active"])
+        if active:
+            firewall.grant(mac)
+        else:
+            firewall.revoke(mac)
 
 
 def drain_firewall_queue(firewall: Firewall, limit: int = 200) -> int:
@@ -370,22 +414,34 @@ def drain_firewall_queue(firewall: Firewall, limit: int = 200) -> int:
 def expire_access() -> list[str]:
     """Unbind devices whose paid time has run out and queue their firewall rules for removal.
 
-    Read the MACs first, under a row lock. UPDATE ... RETURNING would return the new value (NULL),
-    so the old MAC must be selected before it is cleared.
+    The device locks are taken (in a stable order) before any access row is locked, so this cannot
+    deadlock with a connect that is releasing the same MAC from another account. The rows are then
+    re-read under those locks: a renewal or a device change that committed in between must not be
+    clobbered, which is also why the UPDATE repeats the old MAC in its WHERE clause.
     """
     with transaction() as cur:
         cur.execute(
+            "SELECT device_mac FROM access WHERE device_mac IS NOT NULL AND expires_at <= now()"
+        )
+        candidates = sorted({str(r["device_mac"]) for r in cur.fetchall()})
+        if not candidates:
+            return []
+        for mac in candidates:
+            _lock_device(cur, mac)
+        cur.execute(
             "SELECT user_id, device_mac FROM access "
-            "WHERE device_mac IS NOT NULL AND expires_at <= now() FOR UPDATE"
+            "WHERE device_mac = ANY(%s) AND expires_at <= now() FOR UPDATE",
+            (candidates,),
         )
         rows = cur.fetchall()
         if not rows:
             return []
-        cur.execute(
-            "UPDATE access SET device_mac = NULL, updated_at = now() WHERE user_id = ANY(%s)",
-            ([r["user_id"] for r in rows],),
-        )
         macs = [str(r["device_mac"]) for r in rows]
+        cur.execute(
+            "UPDATE access SET device_mac = NULL, updated_at = now() "
+            "WHERE user_id = ANY(%s) AND device_mac = ANY(%s)",
+            ([r["user_id"] for r in rows], macs),
+        )
         for mac in macs:
             _enqueue(cur, mac)
     return macs

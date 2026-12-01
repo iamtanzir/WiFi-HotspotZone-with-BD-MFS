@@ -40,6 +40,10 @@ OUTCOME_PAGES: dict[str, tuple[str, str, str]] = {
                   "You cancelled the payment. Go back to the portal to try again.", "bad"),
     "unknown": ("Payment not found",
                 "We could not find this payment. Go back to the portal and start again.", "bad"),
+    "needs_review": ("Payment received, needs review",
+                    "The provider confirmed a payment we could not match to this order automatically. "
+                    "Your access will start once the hotspot operator checks it. Keep your bKash "
+                    "transaction ID.", "warn"),
 }
 TONE_COLOUR = {"ok": "#2e7d32", "warn": "#8d6e00", "bad": "#c62828"}
 
@@ -65,7 +69,8 @@ def result_page(outcome: str) -> HTMLResponse:
         f"<p>{html.escape(message)}</p>"
         '<p><a href="/">Back to HotspotZone</a></p></body></html>'
     )
-    return HTMLResponse(body)
+    # A payment outcome must never be cached or prefetched by a browser or proxy.
+    return HTMLResponse(body, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
 
 
 def _client_ip(request: Request) -> str:

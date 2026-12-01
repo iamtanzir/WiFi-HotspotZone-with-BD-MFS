@@ -1,12 +1,14 @@
 """End-to-end API tests against PostgreSQL. Skipped unless TEST_DATABASE_URL is set."""
 from __future__ import annotations
 
+import threading
+import time
 from datetime import datetime
 from decimal import Decimal
 
 import pytest
 
-from app import db, worker
+from app import db, services, worker
 from app.payments.base import GatewayError
 from app.rate_limit import RateLimiter
 from tests.helpers import MAC, TEST_DSN
@@ -87,24 +89,55 @@ def test_purchase_activates_device_and_callback_is_idempotent(env):
     assert env.client.get("/api/me", headers=headers).json()["access"]["expires_at"] == access["expires_at"]
 
 
-def test_amount_mismatch_never_grants_access(env):
+def test_amount_mismatch_never_grants_access_and_is_parked_for_review(env):
     headers = register(env.client)
     order = order_package(env, headers)
     pid = latest_payment_id(env)
     env.bkash.exec_result = env.bkash.completed(pid, amount=Decimal("1"))  # provider says 1 BDT, order is 10
     cb = pay(env)
-    assert "Payment not completed" in cb.text
+    assert "needs review" in cb.text
     assert env.client.get("/api/me", headers=headers).json()["access"]["active"] is False
-    assert env.client.get(f"/api/orders/{order['order_id']}", headers=headers).json()["status"] == "failed"
+    assert env.client.get(f"/api/orders/{order['order_id']}", headers=headers).json()["status"] == "needs_review"
 
 
 def test_cancelled_payment_and_unknown_reference(env):
     headers = register(env.client)
-    order_package(env, headers)
-    assert "Payment cancelled" in pay(env, status="cancel").text
+    order = order_package(env, headers)
+    env.bkash.query_result = env.bkash.failed(latest_payment_id(env))
+    assert "Payment not completed" in pay(env, status="cancel").text
     assert not env.firewall.calls
+    assert env.client.get(f"/api/orders/{order['order_id']}", headers=headers).json()["status"] == "failed"
     assert "Payment not found" in env.client.get(
         "/payments/bkash/callback", params={"paymentID": "NOPE", "status": "success"}).text
+
+
+def test_callback_without_a_status_asks_the_provider_instead_of_failing(env):
+    headers = register(env.client)
+    order = order_package(env, headers)
+    cb = env.client.get("/payments/bkash/callback",
+                        params={"paymentID": latest_payment_id(env)})
+    assert "Payment successful" in cb.text
+    assert env.client.get(f"/api/orders/{order['order_id']}", headers=headers).json()["status"] == "paid"
+
+
+def test_cancel_hint_cannot_discard_a_payment_the_provider_confirmed(env):
+    headers = register(env.client)
+    order = order_package(env, headers)
+    # The browser says cancel but the provider (asked directly) says the money was taken.
+    cb = pay(env, status="cancel")
+    assert "Payment successful" in cb.text
+    assert env.client.get(f"/api/orders/{order['order_id']}", headers=headers).json()["status"] == "paid"
+    assert env.client.get("/api/me", headers=headers).json()["access"]["active"] is True
+
+
+def test_unreachable_provider_leaves_the_order_pending(env):
+    headers = register(env.client)
+    order = order_package(env, headers)
+    env.bkash.fail_execute = True
+    env.bkash.fail_query = True
+    cb = pay(env, status="cancel")
+    assert "Payment is being confirmed" in cb.text
+    assert env.client.get(f"/api/orders/{order['order_id']}", headers=headers).json()["status"] == "pending"
 
 
 def test_connect_needs_a_package_and_disconnect_revokes(env):
@@ -172,6 +205,18 @@ def test_worker_honours_a_paid_order_even_when_it_is_older_than_an_hour(env):
     assert env.client.get("/api/me", headers=headers).json()["access"]["active"] is True
 
 
+def test_worker_captures_a_payment_whose_success_callback_never_ran(env):
+    headers = register(env.client)
+    order = order_package(env, headers)
+    env.bkash.fail_execute = True  # capture fails; the provider's query still confirms the money
+    env.bkash.query_result = env.bkash.completed(latest_payment_id(env))
+    with db.transaction() as cur:
+        cur.execute("UPDATE orders SET created_at = now() - interval '5 minutes'")
+    assert worker.tick({"bkash": env.bkash}, env.firewall)["reconciled"] == 1
+    assert env.client.get(f"/api/orders/{order['order_id']}", headers=headers).json()["status"] == "paid"
+    assert ("grant", MAC) in env.firewall.calls
+
+
 def test_firewall_failure_keeps_the_change_queued_until_it_succeeds(env):
     headers = register(env.client)
     env.firewall.fail = True
@@ -182,6 +227,44 @@ def test_firewall_failure_keeps_the_change_queued_until_it_succeeds(env):
     env.firewall.fail = False
     assert worker.tick({}, env.firewall)["firewall_applied"] == 1
     assert ("grant", MAC) in env.firewall.calls
+
+
+def test_device_lock_stays_held_for_the_whole_external_action(env):
+    events: list[str] = []
+
+    def second_holder() -> None:
+        with db.advisory_lock(MAC):
+            events.append("acquired")
+
+    with db.advisory_lock(MAC):
+        thread = threading.Thread(target=second_holder)
+        thread.start()
+        time.sleep(0.3)
+        assert events == []  # still blocked: the lock survives the database transaction
+    thread.join(timeout=5)
+    assert events == ["acquired"]
+
+
+def test_firewall_sync_holds_the_device_lock_while_the_helper_runs(env):
+    headers = register(env.client)
+    buy_and_pay(env, headers)
+    probe: dict[str, bool] = {}
+
+    class ProbeFirewall:
+        def grant(self, mac: str) -> None:
+            # A second session must not be able to take the same device lock mid-grant.
+            with db.transaction() as cur:
+                cur.execute("SELECT pg_try_advisory_lock(hashtext(%s)) AS free", (mac,))
+                free = bool(cur.fetchone()["free"])
+                if free:
+                    cur.execute("SELECT pg_advisory_unlock(hashtext(%s))", (mac,))
+            probe["free"] = free
+
+        def revoke(self, mac: str) -> None:
+            raise AssertionError("the device is active; expected a grant")
+
+    services._sync_mac(ProbeFirewall(), MAC)
+    assert probe["free"] is False
 
 
 def test_captive_redirect_and_api_404(env):

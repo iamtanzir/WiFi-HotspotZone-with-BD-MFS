@@ -34,11 +34,15 @@ CREATE TABLE IF NOT EXISTS orders (
     merchant_invoice_no TEXT NOT NULL UNIQUE,
     gateway_payment_id  TEXT UNIQUE,
     gateway_trx_id      TEXT,
-    status              TEXT NOT NULL DEFAULT 'pending'
-                        CHECK (status IN ('pending','paid','failed','cancelled')),
+    status              TEXT NOT NULL DEFAULT 'pending',
     created_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
     paid_at             TIMESTAMPTZ
 );
+-- 'needs_review' is set when the provider confirms money but the amount or invoice does not match:
+-- the order must not be silently failed, because the customer already paid.
+ALTER TABLE orders DROP CONSTRAINT IF EXISTS orders_status_check;
+ALTER TABLE orders ADD CONSTRAINT orders_status_check
+    CHECK (status IN ('pending','paid','failed','cancelled','needs_review'));
 CREATE INDEX IF NOT EXISTS orders_pending_idx ON orders (status, created_at)
     WHERE status = 'pending';
 

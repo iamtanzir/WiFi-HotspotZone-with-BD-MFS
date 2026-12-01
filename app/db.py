@@ -39,3 +39,34 @@ def transaction() -> Iterator[RealDictCursor]:
         raise
     finally:
         _pool.putconn(conn, close=broken or conn.closed != 0)
+
+
+@contextmanager
+def advisory_lock(key: str) -> Iterator[None]:
+    """Hold a session-level advisory lock across an external action.
+
+    ``pg_advisory_xact_lock`` is released when the transaction commits, which is before a
+    firewall script has run. This lock stays held until the block exits, so a read of the
+    database and the grant/revoke it decides cannot interleave with another thread.
+    """
+    if _pool is None:
+        raise RuntimeError("database pool is not initialised")
+    conn = _pool.getconn()
+    try:
+        with conn:  # commit the lock acquisition so it survives the next transaction
+            with conn.cursor() as cur:
+                cur.execute("SELECT pg_advisory_lock(hashtext(%s))", (key,))
+        try:
+            yield
+        finally:
+            # A failed unlock must not leave the lock held on a pooled connection: close it,
+            # which releases every advisory lock owned by the session.
+            try:
+                with conn:
+                    with conn.cursor() as cur:
+                        cur.execute("SELECT pg_advisory_unlock(hashtext(%s))", (key,))
+            except Exception:
+                conn.close()
+    finally:
+        _pool.putconn(conn, close=conn.closed != 0)
+
