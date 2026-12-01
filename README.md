@@ -124,6 +124,10 @@ Remove everything: `sudo ./uninstall.sh` (set `PURGE_DB=1` to also drop the data
   the customer taps "Connect this device" after reconnecting.
 - **Private DNS / DNS-over-HTTPS** on a phone can bypass the DNS redirect. If the payment page
   does not load, turn off "Private DNS" in the phone's Wi-Fi settings.
+- **The portal is plain HTTP on the LAN.** The password and bearer token travel over the air, so
+  anyone who knows the Wi-Fi password and can sniff traffic could steal a session. Client isolation,
+  the short-lived hotspot and the session TTL reduce the window, but there is no TLS in front of the
+  portal by default. Put it behind HTTPS if that matters for your deployment.
 - **Clock:** a Raspberry Pi has no real-time clock. Keep `systemd-timesyncd` working (it is on by
   default in Raspberry Pi OS) because expiry depends on the time.
 - **Scale:** designed for tens of concurrent devices on one Pi. The rate limiter is in-process,
