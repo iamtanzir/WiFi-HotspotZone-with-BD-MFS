@@ -17,8 +17,11 @@ No cryptocurrency is involved. Software cost is zero (MIT licence).
 
 - **Access point:** hostapd, WPA2-PSK, country BD, client isolation (`ap_isolate`).
 - **Captive portal:** FastAPI served by uvicorn on the hotspot address only.
-- **Payments:** bKash tokenized checkout. The gateway is asked directly (execute and query) before
-  any access is granted. The browser's callback is never trusted on its own.
+- **Payments:** bKash tokenized checkout. The gateway is asked directly (execute, then query) before
+  any access is granted. The browser's callback, including a missing or cancelled status, is never
+  trusted on its own and can never fail an order: only the provider's answer moves it. A payment the
+  provider confirms but that does not match our invoice or amount is parked as `needs_review` instead
+  of being discarded, because the customer has already paid.
 - **Access control:** one device (MAC) per account at a time. The MAC is read from the kernel ARP
   table for the request's source IP, so a client cannot claim someone else's device.
 - **Expiry:** a worker runs every minute. It unbinds expired devices and removes their firewall
@@ -67,6 +70,17 @@ sudo -u postgres psql hotspot -c "INSERT INTO packages (name, price_bdt, duratio
 
 ## Operations
 
+Payments the provider confirmed but that did not match an order are parked for a human:
+
+```bash
+sudo -u postgres psql hotspot -c \
+  "SELECT id, user_id, merchant_invoice_no, gateway_payment_id, gateway_trx_id, amount_bdt
+     FROM orders WHERE status = 'needs_review';"
+```
+
+Check the bKash transaction, then either refund it or grant access with
+`INSERT INTO access ... ON CONFLICT (user_id) DO UPDATE ...` and queue the MAC in `firewall_queue`.
+
 ```bash
 systemctl status hostapd dnsmasq hotspot-firewall hotspot-api hotspot-worker.timer
 journalctl -u hotspot-api -f          # portal and payment log
@@ -95,6 +109,14 @@ Remove everything: `sudo ./uninstall.sh` (set `PURGE_DB=1` to also drop the data
 - **bKash endpoint paths are unverified here.** They follow bKash's public tokenized-checkout
   documentation as recalled. They sit in one table in `app/payments/bkash.py`. Test them in your
   sandbox before enabling live payments.
+- **The callback URL must be reachable from the customer's phone.** `PUBLIC_BASE_URL` defaults to a
+  private address over plain HTTP; bKash may refuse a private or non-HTTPS callback. Before going
+  live, expose the portal on a public HTTPS address (or confirm in the sandbox that bKash accepts
+  yours), otherwise the customer pays but the browser never returns and only the worker's
+  reconciliation can finish the order.
+- **The callback is a GET because that is what the gateway redirects to.** It looks like a normal
+  link and has no authentication, so anyone who learns a `paymentID` can hit it. This is safe only
+  because it never changes an order by itself: every outcome is re-confirmed with bKash.
 - **Walled-garden domains** (`bka.sh`, `bkash.com`) are a best guess. Check the hosts your
   browser contacts on the bKash page and add any missing ones to `config/dnsmasq.conf.tmpl`.
 - **Data caps and speed limits are not enforced.** Access is time-based only.
@@ -118,7 +140,7 @@ TEST_DATABASE_URL=postgresql://user:pass@127.0.0.1:5432/scratch pytest   # full 
 
 Use a throwaway database for `TEST_DATABASE_URL`: the tests truncate its tables.
 
-Verified in this repository: 52 automated tests (validators, bKash client with fake HTTP,
+Verified in this repository: 58 automated tests (validators, bKash client with fake HTTP,
 the grant/revoke/firewall scripts with fake iptables, and the full API against PostgreSQL).
 The firewall scripts were also run against real iptables and ipset inside a network namespace
 (captive redirect, default deny, walled garden, grant, revoke, and Pi lockdown).

@@ -5,7 +5,7 @@ import os
 from decimal import Decimal
 from pathlib import Path
 
-from app.payments.base import CreatedPayment, PaymentResult
+from app.payments.base import CreatedPayment, GatewayError, PaymentResult
 
 ROOT = Path(__file__).resolve().parent.parent
 SCHEMA = ROOT / "sql" / "schema.sql"
@@ -42,6 +42,8 @@ class FakeBkash:
         self.payments: dict[str, tuple[str, Decimal]] = {}
         self.exec_result: PaymentResult | None = None
         self.query_result: PaymentResult | None = None
+        self.fail_execute = False
+        self.fail_query = False
 
     def create(self, *, invoice: str, amount: Decimal, callback_url: str, payer: str) -> CreatedPayment:
         payment_id = f"PAY{len(self.payments) + 1:04d}"
@@ -58,8 +60,20 @@ class FakeBkash:
             invoice=invoice,
         )
 
+    def failed(self, payment_id: str) -> PaymentResult:
+        return PaymentResult(payment_id=payment_id, status="Cancelled", trx_id=None,
+                             amount=None, invoice=None)
+
+    def in_progress(self, payment_id: str) -> PaymentResult:
+        return PaymentResult(payment_id=payment_id, status="Initiated", trx_id=None,
+                             amount=None, invoice=None)
+
     def execute(self, payment_id: str) -> PaymentResult:
+        if self.fail_execute:
+            raise GatewayError("simulated execute outage")
         return self.exec_result or self.completed(payment_id)
 
     def query(self, payment_id: str) -> PaymentResult:
+        if self.fail_query:
+            raise GatewayError("simulated query outage")
         return self.query_result or self.completed(payment_id)
