@@ -3,53 +3,188 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b6e4f">
 <title>HotspotZone</title>
 <style>
-  :root { color-scheme: light dark; --accent: #0b6e4f; }
-  body { font-family: system-ui, sans-serif; margin: 0 auto; padding: 16px; max-width: 460px; }
-  h1 { font-size: 1.4rem; margin: 8px 0 16px; }
-  .card { border: 1px solid #8884; border-radius: 12px; padding: 16px; margin-bottom: 14px; }
-  label { display: block; margin-top: 8px; }
-  input { width: 100%; box-sizing: border-box; padding: 12px; font-size: 1rem; margin-top: 4px;
-          border-radius: 8px; border: 1px solid #8886; }
-  button { width: 100%; padding: 12px; font-size: 1rem; border: 0; border-radius: 8px;
-           background: var(--accent); color: #fff; margin-top: 8px; cursor: pointer; }
-  button.secondary { background: transparent; color: inherit; border: 1px solid #8886; }
-  button:disabled { opacity: .5; cursor: not-allowed; }
-  .pkg { display: flex; justify-content: space-between; align-items: center; gap: 8px;
-         padding: 10px 0; border-bottom: 1px solid #8883; }
-  .pkg button { width: auto; margin: 0; padding: 8px 12px; }
-  .msg { min-height: 1.2em; font-size: .95rem; margin-top: 8px; }
-  .ok { color: #2e7d32; } .err { color: #c62828; }
+  :root {
+    color-scheme: light dark;
+    --accent: #0b6e4f;
+    --accent-hover: #07543c;
+    --on-accent: #ffffff;
+    --ink: #10231c;
+    --muted: #4c5f57;
+    --canvas: #f5f8f6;
+    --surface: #ffffff;
+    --line: #dbe5df;
+    --ok: #2e7d32;
+    --warn: #8d6e00;
+    --bad: #c62828;
+    --radius-card: 14px;
+    --radius-control: 10px;
+    --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --accent: #5fd0a6;
+      --accent-hover: #7adcb8;
+      --on-accent: #062018;
+      --ink: #e9f2ee;
+      --muted: #a7b8b1;
+      --canvas: #0c1512;
+      --surface: #14201c;
+      --line: #2a3a34;
+      --ok: #6fdc8c;
+      --warn: #e0b64a;
+      --bad: #ff8a80;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    font-family: var(--font);
+    margin: 0 auto;
+    padding: 20px 16px 40px;
+    max-width: 460px;
+    background: var(--canvas);
+    color: var(--ink);
+    line-height: 1.5;
+    -webkit-text-size-adjust: 100%;
+  }
+
+  /* Brand ------------------------------------------------------------------ */
+  .brand { display: flex; align-items: center; gap: 12px; margin: 4px 0 20px; }
+  .brand-mark {
+    flex: none; width: 44px; height: 44px; border-radius: 12px;
+    background: var(--accent); color: var(--on-accent);
+    display: grid; place-items: center;
+  }
+  .brand h1 { font-size: 1.35rem; line-height: 1.2; margin: 0; letter-spacing: -0.01em; }
+  .brand p { margin: 0; font-size: 0.9rem; color: var(--muted); }
+
+  /* Cards ------------------------------------------------------------------ */
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-card);
+    padding: 18px;
+    margin-bottom: 14px;
+  }
+  h2 { font-size: 1.05rem; line-height: 1.3; margin: 0 0 4px; }
+  .lede { margin: 0 0 14px; color: var(--muted); font-size: 0.95rem; }
+
+  /* Forms ------------------------------------------------------------------ */
+  label { display: block; margin: 12px 0 6px; font-size: 0.9rem; font-weight: 600; }
+  input {
+    width: 100%; min-height: 48px; padding: 12px 14px;
+    font: inherit; font-size: 16px;
+    color: var(--ink); background: var(--surface);
+    border: 1px solid var(--line); border-radius: var(--radius-control);
+  }
+  input::placeholder { color: var(--muted); }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  /* Buttons ---------------------------------------------------------------- */
+  button {
+    width: 100%; min-height: 48px; margin-top: 10px; padding: 12px 16px;
+    font: inherit; font-weight: 600;
+    border: 0; border-radius: var(--radius-control);
+    background: var(--accent); color: var(--on-accent);
+    cursor: pointer;
+  }
+  button:hover:not(:disabled) { background: var(--accent-hover); }
+  button:active:not(:disabled) { transform: translateY(1px); }
+  button:disabled { opacity: 0.55; cursor: not-allowed; }
+  button.secondary { background: transparent; color: var(--ink); border: 1px solid var(--line); }
+  button.secondary:hover:not(:disabled) { background: var(--canvas); }
+  button.link {
+    background: none; border: 0; color: var(--muted); font-weight: 500;
+    text-decoration: underline; text-underline-offset: 3px; margin-top: 4px;
+  }
+  button.link:hover:not(:disabled) { background: none; color: var(--ink); }
+
+  /* Messages --------------------------------------------------------------- */
+  .msg { min-height: 1.3em; margin-top: 10px; font-size: 0.95rem; color: var(--muted); }
+  .msg.ok { color: var(--ok); }
+  .msg.warn { color: var(--warn); }
+  .msg.err { color: var(--bad); }
+
+  /* Status ----------------------------------------------------------------- */
+  .status-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 4px 10px; border: 1px solid var(--line); border-radius: 999px;
+    font-size: 0.8rem; font-weight: 600; color: var(--muted); background: var(--canvas);
+    white-space: nowrap;
+  }
+  .pill::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+  .pill.ok { color: var(--ok); }
+  .pill.warn { color: var(--warn); }
+  .who { font-size: 0.88rem; color: var(--muted); }
+  .row-actions { display: grid; gap: 8px; margin-top: 12px; }
+  .row-actions button { margin-top: 0; }
+
+  /* Packages --------------------------------------------------------------- */
+  .pkg { padding: 12px 0; border-top: 1px solid var(--line); }
+  .pkg:first-child { border-top: 0; padding-top: 4px; }
+  .pkg-top, .pkg-bottom { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .pkg-top { align-items: baseline; }
+  .pkg-bottom { margin-top: 6px; }
+  .pkg-name { font-weight: 600; }
+  .pkg-price { font-weight: 700; color: var(--accent); font-variant-numeric: tabular-nums; }
+  .pkg-duration { color: var(--muted); font-size: 0.88rem; }
+  .pkg button { width: auto; min-height: 40px; margin: 0; padding: 8px 14px; font-size: 0.9rem; }
+  .empty { margin: 8px 0 0; color: var(--muted); font-size: 0.95rem; }
+
   .hidden { display: none; }
 </style>
 </head>
 <body>
-<h1>HotspotZone</h1>
+<header class="brand">
+  <div class="brand-mark" aria-hidden="true">
+    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+         stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false">
+      <path d="M5 12.55a11 11 0 0 1 14.08 0"/>
+      <path d="M1.42 9a16 16 0 0 1 21.16 0"/>
+      <path d="M8.53 16.11a6 6 0 0 1 6.95 0"/>
+      <line x1="12" y1="20" x2="12.01" y2="20"/>
+    </svg>
+  </div>
+  <div>
+    <h1>HotspotZone</h1>
+    <p>Fast Wi-Fi, paid with bKash</p>
+  </div>
+</header>
 
-<section id="auth" class="card hidden">
-  <p>Enter your mobile number and a password of at least 8 characters.
-     New here? Tap <b>Create account</b>.</p>
-  <label>Mobile number<input id="phone" inputmode="tel" autocomplete="username" placeholder="017XXXXXXXX"></label>
-  <label>Password<input id="password" type="password" autocomplete="current-password"></label>
+<section id="auth" class="card hidden" aria-labelledby="auth-title">
+  <h2 id="auth-title">Sign in</h2>
+  <p class="lede">Use your mobile number. New here? Create an account in one tap.</p>
+  <label for="phone">Mobile number</label>
+  <input id="phone" inputmode="tel" autocomplete="username" placeholder="017XXXXXXXX">
+  <label for="password">Password</label>
+  <input id="password" type="password" autocomplete="current-password" placeholder="At least 8 characters">
   <button id="btn-login">Log in</button>
   <button id="btn-register" class="secondary">Create account</button>
-  <div id="auth-msg" class="msg"></div>
+  <div id="auth-msg" class="msg" role="status" aria-live="polite"></div>
 </section>
 
 <section id="app" class="hidden">
   <div class="card">
-    <div id="who"></div>
-    <div id="status" class="msg"></div>
-    <button id="btn-connect">Connect this device</button>
-    <button id="btn-disconnect" class="secondary">Disconnect this device</button>
+    <div class="status-head">
+      <span id="status-pill" class="pill">No package</span>
+      <span id="who" class="who"></span>
+    </div>
+    <div id="status" class="msg" role="status" aria-live="polite"></div>
+    <div class="row-actions">
+      <button id="btn-connect">Connect this device</button>
+      <button id="btn-disconnect" class="secondary">Disconnect</button>
+    </div>
   </div>
   <div class="card">
-    <b>Buy a package</b>
+    <h2>Buy a package</h2>
+    <p class="lede">Pay with bKash. Your time starts as soon as the payment is confirmed.</p>
     <div id="packages"></div>
-    <div id="pay-msg" class="msg"></div>
+    <div id="pay-msg" class="msg" role="status" aria-live="polite"></div>
   </div>
-  <button id="btn-logout" class="secondary">Log out</button>
+  <button id="btn-logout" class="link">Log out</button>
 </section>
 
 <script>
@@ -83,6 +218,12 @@ async function api(path, options = {}) {
   return data;
 }
 
+async function withBusy(button, task) {
+  if (button) button.disabled = true;
+  try { return await task(); }
+  finally { if (button) button.disabled = false; }
+}
+
 function logout() {
   localStorage.removeItem(KEY);
   token = "";
@@ -90,11 +231,11 @@ function logout() {
   say("auth-msg", "");
 }
 
-async function signIn(path) {
+async function signIn(path, button) {
   say("auth-msg", "Please wait...");
   try {
-    const data = await api(path, { method: "POST",
-      body: JSON.stringify({ phone: $("phone").value, password: $("password").value }) });
+    const data = await withBusy(button, () => api(path, { method: "POST",
+      body: JSON.stringify({ phone: $("phone").value, password: $("password").value }) }));
     token = data.token;
     localStorage.setItem(KEY, token);
     say("auth-msg", "");
@@ -108,13 +249,20 @@ async function loadDashboard() {
   try {
     const me = await api("/api/me");
     const a = me.access;
+    const pill = $("status-pill");
     $("who").textContent = "Signed in as " + me.phone;
     if (a.active) {
       const until = new Date(a.expires_at).toLocaleString();
-      const device = a.device_connected ? " - this device is connected" : " - this device is not connected yet";
-      say("status", "Package active until " + until + device, "ok");
+      const device = a.device_connected
+        ? "This device is online."
+        : "Tap Connect to bring this device online.";
+      say("status", "Package active until " + until + ". " + device, "ok");
+      pill.textContent = a.device_connected ? "Connected" : "Package active";
+      pill.className = "pill " + (a.device_connected ? "ok" : "warn");
     } else {
-      say("status", "No active package. Buy one below.");
+      say("status", "No active package. Buy one below to get online.");
+      pill.textContent = "No package";
+      pill.className = "pill";
     }
     show("app");
     await loadPackages();
@@ -125,45 +273,85 @@ async function loadDashboard() {
   }
 }
 
+function formatDuration(minutes) {
+  if (minutes % 1440 === 0) {
+    const days = minutes / 1440;
+    return days + (days === 1 ? " day" : " days");
+  }
+  if (minutes % 60 === 0) {
+    const hours = minutes / 60;
+    return hours + (hours === 1 ? " hour" : " hours");
+  }
+  return minutes + " min";
+}
+
 async function loadPackages() {
   const data = await api("/api/packages");
   const methods = data.payment_methods || [];
   const box = $("packages");
   box.textContent = "";
+  if (!data.packages.length) {
+    const empty = document.createElement("p");
+    empty.className = "empty";
+    empty.textContent = "No packages are available right now. Please ask the operator.";
+    box.appendChild(empty);
+    return;
+  }
   data.packages.forEach((p) => {
     const row = document.createElement("div");
     row.className = "pkg";
-    const label = document.createElement("span");
-    label.textContent = p.name + " - \u09F3" + p.price_bdt;
+
+    const top = document.createElement("div");
+    top.className = "pkg-top";
+    const name = document.createElement("span");
+    name.className = "pkg-name";
+    name.textContent = p.name;
+    const price = document.createElement("span");
+    price.className = "pkg-price";
+    price.textContent = "\u09F3" + p.price_bdt;
+    top.append(name, price);
+
+    const bottom = document.createElement("div");
+    bottom.className = "pkg-bottom";
+    const duration = document.createElement("span");
+    duration.className = "pkg-duration";
+    duration.textContent = formatDuration(p.duration_minutes);
     const btn = document.createElement("button");
-    btn.textContent = methods.includes("bkash") ? "Pay with bKash" : "Unavailable";
-    btn.disabled = !methods.includes("bkash");
-    btn.onclick = () => buy(p.id);
-    row.append(label, btn);
+    const canPay = methods.includes("bkash");
+    btn.textContent = canPay ? "Pay with bKash" : "Unavailable";
+    btn.disabled = !canPay;
+    btn.onclick = () => buy(p.id, btn);
+    bottom.append(duration, btn);
+
+    row.append(top, bottom);
     box.appendChild(row);
   });
 }
 
-async function buy(packageId) {
+async function buy(packageId, button) {
   say("pay-msg", "Opening bKash...");
   try {
-    const data = await api("/api/orders", { method: "POST",
-      body: JSON.stringify({ package_id: packageId, method: "bkash" }) });
+    const data = await withBusy(button, () => api("/api/orders", { method: "POST",
+      body: JSON.stringify({ package_id: packageId, method: "bkash" }) }));
     window.location.href = data.redirect_url;
   } catch (e) {
     say("pay-msg", e.message, "err");
   }
 }
 
-$("btn-login").onclick = () => signIn("/api/auth/login");
-$("btn-register").onclick = () => signIn("/api/auth/register");
+$("btn-login").onclick = () => signIn("/api/auth/login", $("btn-login"));
+$("btn-register").onclick = () => signIn("/api/auth/register", $("btn-register"));
 $("btn-connect").onclick = async () => {
-  try { await api("/api/connect", { method: "POST" }); await loadDashboard(); }
-  catch (e) { say("status", e.message, "err"); }
+  try {
+    await withBusy($("btn-connect"), () => api("/api/connect", { method: "POST" }));
+    await loadDashboard();
+  } catch (e) { say("status", e.message, "err"); }
 };
 $("btn-disconnect").onclick = async () => {
-  try { await api("/api/disconnect", { method: "POST" }); await loadDashboard(); }
-  catch (e) { say("status", e.message, "err"); }
+  try {
+    await withBusy($("btn-disconnect"), () => api("/api/disconnect", { method: "POST" }));
+    await loadDashboard();
+  } catch (e) { say("status", e.message, "err"); }
 };
 $("btn-logout").onclick = async () => {
   try { await api("/api/auth/logout", { method: "POST" }); } catch (_) { /* session may be gone */ }

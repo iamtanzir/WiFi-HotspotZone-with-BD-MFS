@@ -46,6 +46,32 @@ OUTCOME_PAGES: dict[str, tuple[str, str, str]] = {
                     "transaction ID.", "warn"),
 }
 TONE_COLOUR = {"ok": "#2e7d32", "warn": "#8d6e00", "bad": "#c62828"}
+TONE_ICON = {
+    "ok": '<path d="M20 6 9 17l-5-5"/>',
+    "warn": '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+    "bad": '<path d="M18 6 6 18M6 6l12 12"/>',
+}
+RESULT_CSS = """
+:root { color-scheme: light dark; --accent: #0b6e4f; --on-accent: #ffffff; --ink: #10231c;
+        --muted: #4c5f57; --canvas: #f5f8f6; --surface: #ffffff; --line: #dbe5df; }
+@media (prefers-color-scheme: dark) {
+  :root { --accent: #5fd0a6; --on-accent: #062018; --ink: #e9f2ee; --muted: #a7b8b1;
+          --canvas: #0c1512; --surface: #14201c; --line: #2a3a34; }
+}
+* { box-sizing: border-box; }
+body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; margin: 0;
+       min-height: 100vh; display: grid; place-items: center; padding: 24px;
+       background: var(--canvas); color: var(--ink); line-height: 1.5; }
+main { width: 100%; max-width: 420px; background: var(--surface); border: 1px solid var(--line);
+       border-radius: 14px; padding: 32px 24px; text-align: center; }
+.icon { width: 56px; height: 56px; margin: 0 auto 16px; border: 2px solid currentColor;
+        border-radius: 50%; display: grid; place-items: center; }
+h1 { font-size: 1.25rem; line-height: 1.3; margin: 0 0 8px; }
+p { margin: 0; color: var(--muted); }
+a { display: inline-block; margin-top: 24px; padding: 12px 20px; border-radius: 10px;
+    background: var(--accent); color: var(--on-accent); text-decoration: none; font-weight: 600; }
+a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+"""
 
 
 class Credentials(BaseModel):
@@ -63,11 +89,14 @@ def result_page(outcome: str) -> HTMLResponse:
     body = (
         '<!doctype html><html lang="en"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
-        f"<title>{html.escape(title)}</title></head>"
-        '<body style="font-family:system-ui,sans-serif;padding:24px;max-width:460px">'
-        f'<h2 style="color:{TONE_COLOUR[tone]}">{html.escape(title)}</h2>'
-        f"<p>{html.escape(message)}</p>"
-        '<p><a href="/">Back to HotspotZone</a></p></body></html>'
+        f"<title>{html.escape(title)}</title>"
+        f"<style>{RESULT_CSS}</style></head><body><main>"
+        f'<div class="icon" style="color:{TONE_COLOUR[tone]}" aria-hidden="true">'
+        '<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+        f'stroke-width="2" stroke-linecap="round" stroke-linejoin="round">{TONE_ICON[tone]}</svg>'
+        "</div>"
+        f"<h1>{html.escape(title)}</h1><p>{html.escape(message)}</p>"
+        '<a href="/">Back to HotspotZone</a></main></body></html>'
     )
     # A payment outcome must never be cached or prefetched by a browser or proxy.
     return HTMLResponse(body, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})

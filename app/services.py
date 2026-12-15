@@ -144,20 +144,21 @@ def _enqueue(cur: Any, mac: str) -> None:
     )
 
 
-def _lock_device(cur: Any, mac: str) -> None:
-    """Serialise access-row changes for one MAC *before* any access row is locked.
+_ACCESS_LOCK = "hotspot:access-rows"
 
-    Connect, disconnect and payment finalisation all touch at most two access rows: the caller's
-    and the account currently holding the MAC. Taking this lock first gives every path the same
-    lock order, so two of them cannot wait on each other's rows.
+
+def _lock_access(cur: Any) -> None:
+    """Serialise every change to access rows: bind, unbind, renew and expire.
+
+    One short global lock instead of per-row ordering. With tens of devices the contention is
+    negligible, and it removes the swap deadlock where two accounts exchange devices (locking
+    each account's own row first, in opposite orders).
     """
-    cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (mac,))
+    cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (_ACCESS_LOCK,))
 
 
 def _move_device(cur: Any, user_id: int, new_mac: str | None) -> None:
-    """Bind new_mac to the account (None unbinds). Must run inside the caller's transaction."""
-    if new_mac is not None:
-        _lock_device(cur, new_mac)
+    """Bind new_mac to the account (None unbinds). Caller holds _lock_access and a transaction."""
     cur.execute("SELECT device_mac FROM access WHERE user_id = %s FOR UPDATE", (user_id,))
     row = cur.fetchone()
     old_mac = row["device_mac"] if row else None
@@ -178,6 +179,7 @@ def _move_device(cur: Any, user_id: int, new_mac: str | None) -> None:
 
 def connect_device(user_id: int, mac: str) -> dict[str, Any]:
     with transaction() as cur:
+        _lock_access(cur)
         cur.execute("SELECT expires_at > now() AS active FROM access WHERE user_id = %s", (user_id,))
         row = cur.fetchone()
         if row is None or not row["active"]:
@@ -188,6 +190,7 @@ def connect_device(user_id: int, mac: str) -> dict[str, Any]:
 
 def disconnect_device(user_id: int) -> None:
     with transaction() as cur:
+        _lock_access(cur)
         _move_device(cur, user_id, None)
 
 
@@ -251,10 +254,7 @@ def finalize_payment(order_id: int, trx_id: str | None) -> str:
             return str(order["status"])
         cur.execute("SELECT duration_minutes FROM packages WHERE id = %s", (order["package_id"],))
         minutes = int(cur.fetchone()["duration_minutes"])
-        # Same device lock order as connect/disconnect, and taken before the access upsert below
-        # locks a row. Without this, a finalise and a connect for that MAC can deadlock.
-        if order["device_mac"] is not None:
-            _lock_device(cur, order["device_mac"])
+        _lock_access(cur)
         cur.execute(
             "UPDATE orders SET status = 'paid', paid_at = now(), gateway_trx_id = %s WHERE id = %s",
             (trx_id, order_id),
@@ -414,24 +414,15 @@ def drain_firewall_queue(firewall: Firewall, limit: int = 200) -> int:
 def expire_access() -> list[str]:
     """Unbind devices whose paid time has run out and queue their firewall rules for removal.
 
-    The device locks are taken (in a stable order) before any access row is locked, so this cannot
-    deadlock with a connect that is releasing the same MAC from another account. The rows are then
-    re-read under those locks: a renewal or a device change that committed in between must not be
-    clobbered, which is also why the UPDATE repeats the old MAC in its WHERE clause.
+    Holds the access-rows lock, so no connect, renewal or device move can interleave between the
+    read and the update. The old MAC is read before it is cleared (UPDATE ... RETURNING would
+    return the new NULL value), and the UPDATE repeats it as a guard.
     """
     with transaction() as cur:
-        cur.execute(
-            "SELECT device_mac FROM access WHERE device_mac IS NOT NULL AND expires_at <= now()"
-        )
-        candidates = sorted({str(r["device_mac"]) for r in cur.fetchall()})
-        if not candidates:
-            return []
-        for mac in candidates:
-            _lock_device(cur, mac)
+        _lock_access(cur)
         cur.execute(
             "SELECT user_id, device_mac FROM access "
-            "WHERE device_mac = ANY(%s) AND expires_at <= now() FOR UPDATE",
-            (candidates,),
+            "WHERE device_mac IS NOT NULL AND expires_at <= now() FOR UPDATE"
         )
         rows = cur.fetchall()
         if not rows:
