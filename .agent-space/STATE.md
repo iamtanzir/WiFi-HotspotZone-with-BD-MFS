@@ -14,11 +14,12 @@
 - Impeccable detector: `[]` - `evidence/impeccable-detect-2026-12-21.json`.
 - `bash -n` on the installer and all scripts: ok.
 - CI workflow added (`.github/workflows/ci.yml`): Ubuntu + `postgres:16`, `bash -n`, `shellcheck --severity=error`, `compileall`, pytest.
+- CI green: run `50746159809` (commit `634b9f6`) and run `50746460848` (commit `07e1c88`, actions/checkout@v7) - https://github.com/iamtanzir/WiFi-HotspotZone-with-BD-MFS/actions
 
 ## Next move
 
-1. Push `chore/agent-harness`, open the PR and watch the CI run until green; record the run id here and in `HANDOFF.md`.
-2. Merge the PR after review.
+1. Merge PR #4 (`chore/agent-harness`).
+2. Tag `v1.0.0` if a release is wanted; see `ARTIFACTS.md` for the release rule.
 
 ## Blockers / not testable here
 
